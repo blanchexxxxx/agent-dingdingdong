@@ -103,6 +103,8 @@ npm run sounds     # regenerate the synthesized default sounds
 npm run package    # build the .vsix
 ```
 
+Releasing is automatic: bump `version` in `package.json` in a PR. When it merges, CI publishes it to the VS Code Marketplace via [Trusted Publishing](https://aka.ms/vsm/trustedpublishing) (no stored token), then tags it and attaches the `.vsix` to a GitHub Release.
+
 ## License
 
 MIT. Not affiliated with Anthropic, OpenAI or Cline. Claude, Codex and Cline are trademarks of their respective owners.
