@@ -2,7 +2,6 @@ name: ci
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
 jobs:
   test:
@@ -14,25 +13,50 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: npm test
-      - run: npx --yes @vscode/vsce package --no-dependencies
-  publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+      - run: npx --yes @vscode/vsce@latest package --no-dependencies
+
+  # Zero-click release: when main has a package.json version that has no
+  # matching git tag yet, publish it to the VS Code Marketplace via Trusted
+  # Publishing (OIDC, no stored token), then tag it + attach the vsix to a
+  # GitHub Release. Bumping "version" in a PR is the only release step.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create tag + GitHub Release
+      id-token: write   # OIDC token for Marketplace Trusted Publishing
     env:
-      VSCE_PAT: ${{ secrets.VSCE_PAT }}
       OVSX_PAT: ${{ secrets.OVSX_PAT }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - run: npx --yes @vscode/vsce package --no-dependencies -o extension.vsix
+          node-version: 22
+      - name: Is this version new?
+        id: ver
+        run: |
+          v="$(node -p "require('./package.json').version")"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+            echo "v$v already released, nothing to do"; echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.ver.outputs.new == 'true'
+        run: npx --yes @vscode/vsce@latest package --no-dependencies -o extension.vsix
       - name: Publish to VS Code Marketplace
-        if: env.VSCE_PAT != ''
-        run: npx --yes @vscode/vsce publish --packagePath extension.vsix
+        if: steps.ver.outputs.new == 'true'
+        run: npx --yes @vscode/vsce@latest publish --oidc --packagePath extension.vsix
       - name: Publish to Open VSX
-        if: env.OVSX_PAT != ''
+        if: steps.ver.outputs.new == 'true' && env.OVSX_PAT != ''
         run: npx --yes ovsx publish extension.vsix -p "$OVSX_PAT"
+      - name: Tag + GitHub Release
+        if: steps.ver.outputs.new == 'true'
+        run: |
+          v="${{ steps.ver.outputs.version }}"
+          cp extension.vsix "agent-dingdingdong-$v.vsix"
+          gh release create "v$v" "agent-dingdingdong-$v.vsix" --target "$GITHUB_SHA" --title "v$v" --generate-notes
